@@ -6,8 +6,8 @@ import "bytes"
 // and an in-memory map for fast reads. The log is the source of truth —
 // the in-memory map is reconstructed from it on every Open.
 type KV struct {
-	log Log               // append-only write-ahead log for durability
-	mem map[string][]byte // in-memory cache of the current database state
+	log Log
+	mem map[string][]byte
 }
 
 // Open initializes the store by opening the log file and replaying all entries
