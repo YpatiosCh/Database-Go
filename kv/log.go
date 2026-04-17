@@ -14,9 +14,15 @@ type Log struct {
 
 // Open opens the log file for reading and writing, creating it if it does not exist.
 // The file is opened with permissions 0644 (owner read/write, others read-only).
-func (l *Log) Open() (err error) {
-	l.file, err = os.OpenFile(l.FileName, os.O_RDWR|os.O_CREATE, 0o644)
-	return
+//
+// createFileSync is used (rather than a plain os.OpenFile) so that on unix the
+// containing directory is fsynced after the file is created. Without this, a crash
+// immediately after creating a brand-new log file could leave the directory entry
+// unflushed — the file would appear not to exist on restart even if its inode was
+// allocated. On non-unix platforms createFileSync falls back to plain OpenFile.
+func (log *Log) Open() (err error) {
+	log.file, err = createFileSync(log.FileName)
+	return err
 }
 
 // Close releases the file handle. Should always be called when the log is no longer needed.
@@ -25,9 +31,15 @@ func (l *Log) Close() error {
 }
 
 // Write encodes the given Entry and appends it to the log file.
-func (l *Log) Write(ent *Entry) (err error) {
-	_, err = l.file.Write(ent.Encode())
-	return
+// After the bytes are written, file.Sync() is called so the entry is flushed
+// to stable storage before Write returns — this is what makes the log a true
+// write-ahead log: KV.Set / KV.Del only update in-memory state after a
+// successful Write, so a crash can never leave memory ahead of the log.
+func (log *Log) Write(ent *Entry) error {
+	if _, err := log.file.Write(ent.Encode()); err != nil {
+		return err
+	}
+	return log.file.Sync()
 }
 
 // Read decodes the next Entry from current file position into ent.
