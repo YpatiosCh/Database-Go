@@ -42,11 +42,23 @@ func (log *Log) Write(ent *Entry) error {
 	return log.file.Sync()
 }
 
-// Read decodes the next Entry from current file position into ent.
-// Returns a bool for EOF and and an error (if any).
+// Read decodes the next Entry from the current file position into ent.
+//
+// eof=true is returned in three situations, all of which mean "stop replaying":
+//   - io.EOF: clean end of file at a record boundary.
+//   - io.ErrUnexpectedEOF: the file ends partway through a record. This happens
+//     when a previous Write was interrupted (process killed, power loss) after
+//     some bytes hit the disk but before the entry was complete.
+//   - ErrBadSum: the record's bytes are all there but its CRC32 does not match.
+//     The bytes were corrupted on disk, or — more commonly — the OS reordered
+//     a partial write so the header looks intact but the payload is garbage.
+//
+// Collapsing those three cases into "end of log" is what gives KV.Open its
+// recovery behaviour: replay every valid entry, then drop everything from the
+// first damaged byte onward. Any other IO error is propagated to the caller.
 func (l *Log) Read(ent *Entry) (eof bool, err error) {
 	err = ent.Decode(l.file)
-	if err == io.EOF {
+	if err == io.EOF || err == io.ErrUnexpectedEOF || err == ErrBadSum {
 		return true, nil
 	} else if err != nil {
 		return false, err
